@@ -1,0 +1,339 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function ownsParentBatch(batchId) {
+      return exists(/databases/$(database)/documents/batches/$(batchId)) &&
+        get(/databases/$(database)/documents/batches/$(batchId)).data.ownerId == request.auth.uid;
+    }
+
+    function parentBatchMutable(batchId) {
+      return exists(/databases/$(database)/documents/batches/$(batchId)) &&
+        get(/databases/$(database)/documents/batches/$(batchId)).data.ownerId == request.auth.uid &&
+        get(/databases/$(database)/documents/batches/$(batchId)).data.status != 'closed';
+    }
+
+    // Entity Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'farmName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'farmName', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == request.auth.uid && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBatch(data) {
+      return data.keys().hasAll([
+          'ownerId', 'batchCode', 'houseName', 'breed', 'startDate', 'targetSaleDate',
+          'initialChicks', 'chickCostUsd', 'chickCostZig', 'targetWeightKg', 'status',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'batchCode', 'houseName', 'breed', 'startDate', 'targetSaleDate',
+          'initialChicks', 'chickCostUsd', 'chickCostZig', 'targetWeightKg', 'status',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.batchCode is string && data.batchCode.size() >= 1 && data.batchCode.size() <= 60 &&
+        data.houseName is string && data.houseName.size() >= 1 && data.houseName.size() <= 80 &&
+        data.breed in ['Ross 308', 'Cobb 500', 'Hubbard'] &&
+        isValidIsoDate(data.startDate) &&
+        isValidIsoDate(data.targetSaleDate) &&
+        data.initialChicks is int && data.initialChicks >= 1 && data.initialChicks <= 500000 &&
+        (data.chickCostUsd is number) && data.chickCostUsd >= 0 && data.chickCostUsd <= 10000000 &&
+        (data.chickCostZig is number) && data.chickCostZig >= 0 && data.chickCostZig <= 1000000000 &&
+        (data.targetWeightKg is number) && data.targetWeightKg >= 0.5 && data.targetWeightKg <= 6.0 &&
+        data.status in ['active', 'harvesting', 'closed'] &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data, batchId) {
+      return data.keys().hasAll([
+          'ownerId', 'batchId', 'date', 'dayAge', 'mortalityCount', 'cullsCount',
+          'feedGivenKg', 'feedType', 'avgWeightGrams', 'waterLiters', 'tempMinC',
+          'tempMaxC', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'batchId', 'date', 'dayAge', 'mortalityCount', 'cullsCount',
+          'feedGivenKg', 'feedType', 'avgWeightGrams', 'waterLiters', 'tempMinC',
+          'tempMaxC', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.batchId is string && data.batchId == batchId && isValidId(data.batchId) &&
+        isValidIsoDate(data.date) &&
+        data.dayAge is int && data.dayAge >= 0 && data.dayAge <= 120 &&
+        data.mortalityCount is int && data.mortalityCount >= 0 && data.mortalityCount <= 500000 &&
+        data.cullsCount is int && data.cullsCount >= 0 && data.cullsCount <= 500000 &&
+        (data.feedGivenKg is number) && data.feedGivenKg >= 0 && data.feedGivenKg <= 100000 &&
+        data.feedType in ['Starter Crumble', 'Grower Pellet', 'Finisher Pellet'] &&
+        (data.avgWeightGrams is number) && data.avgWeightGrams >= 0 && data.avgWeightGrams <= 8000 &&
+        (data.waterLiters is number) && data.waterLiters >= 0 && data.waterLiters <= 200000 &&
+        (data.tempMinC is number) && data.tempMinC >= -10 && data.tempMinC <= 55 &&
+        (data.tempMaxC is number) && data.tempMaxC >= -10 && data.tempMaxC <= 60 &&
+        data.notes is string && data.notes.size() <= 600 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSaleRecord(data, batchId) {
+      return data.keys().hasAll([
+          'ownerId', 'batchId', 'date', 'buyer', 'form', 'birds', 'totalWeightKg',
+          'currency', 'totalDue', 'paid', 'method', 'balance', 'dueDate',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'batchId', 'date', 'buyer', 'form', 'birds', 'totalWeightKg',
+          'currency', 'totalDue', 'paid', 'method', 'balance', 'dueDate',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.batchId is string && data.batchId == batchId && isValidId(data.batchId) &&
+        isValidIsoDate(data.date) &&
+        data.buyer is string && data.buyer.size() >= 1 && data.buyer.size() <= 120 &&
+        data.form in ['Live', 'Dressed', 'Portions'] &&
+        data.birds is int && data.birds >= 1 && data.birds <= 500000 &&
+        (data.totalWeightKg is number) && data.totalWeightKg >= 0 && data.totalWeightKg <= 500000 &&
+        data.currency in ['USD', 'ZiG'] &&
+        (data.totalDue is number) && data.totalDue >= 0 && data.totalDue <= 1000000000 &&
+        (data.paid is number) && data.paid >= 0 && data.paid <= 1000000000 &&
+        data.method in ['Cash', 'EcoCash', 'Bank Transfer', 'ZiG Swipe', 'Credit'] &&
+        (data.balance is number) && data.balance >= -1000000 && data.balance <= 1000000000 &&
+        isValidIsoDate(data.dueDate) &&
+        data.status in ['Paid', 'Partial', 'Unpaid', 'Overdue'] &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCostRecord(data, batchId) {
+      return data.keys().hasAll([
+          'ownerId', 'batchId', 'date', 'category', 'supplier', 'description',
+          'quantity', 'unit', 'currency', 'amount', 'method', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'batchId', 'date', 'category', 'supplier', 'description',
+          'quantity', 'unit', 'currency', 'amount', 'method', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.batchId is string && data.batchId == batchId && isValidId(data.batchId) &&
+        isValidIsoDate(data.date) &&
+        data.category in [
+          'Day-Old Chicks', 'Starter Feed', 'Grower Feed', 'Finisher Feed',
+          'Vaccines & Vet', 'Heating & Bedding', 'Labor',
+          'Processing & Packaging', 'Transport & Utilities', 'Other'
+        ] &&
+        data.supplier is string && data.supplier.size() >= 1 && data.supplier.size() <= 120 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
+        (data.quantity is number) && data.quantity > 0 && data.quantity <= 1000000 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40 &&
+        data.currency in ['USD', 'ZiG'] &&
+        (data.amount is number) && data.amount >= 0 && data.amount <= 1000000000 &&
+        data.method in ['Cash', 'EcoCash', 'Bank Transfer', 'ZiG Swipe', 'Credit'] &&
+        data.status in ['Paid', 'Credit'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBoundedMapList(listVal) {
+      return listVal is list && listVal.size() <= 15 &&
+        (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidAdvisoryReport(data, batchId) {
+      return data.keys().hasAll([
+          'ownerId', 'batchId', 'focus', 'executiveSummary', 'fxRisks',
+          'benchmarkGuidance', 'broilerStrategies', 'businessIdeas', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'batchId', 'focus', 'executiveSummary', 'fxRisks',
+          'benchmarkGuidance', 'broilerStrategies', 'businessIdeas', 'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.batchId is string && data.batchId == batchId && isValidId(data.batchId) &&
+        data.focus in ['full', 'fx', 'benchmark', 'growth'] &&
+        data.executiveSummary is string && data.executiveSummary.size() <= 2500 &&
+        isValidBoundedMapList(data.fxRisks) &&
+        isValidBoundedMapList(data.benchmarkGuidance) &&
+        isValidBoundedMapList(data.broilerStrategies) &&
+        isValidBoundedMapList(data.businessIdeas) &&
+        data.createdAt is timestamp;
+    }
+
+    // Users Collection (PII isolated strictly to owner)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'farmName', 'email', 'updatedAt']);
+    }
+
+    // Batches Collection
+    match /batches/{batchId} {
+      allow get: if isSignedIn() && isValidId(batchId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(batchId) &&
+        isValidBatch(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(batchId) &&
+        isValidBatch(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (existing().status != 'closed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'batchCode', 'houseName', 'breed', 'startDate', 'targetSaleDate',
+              'initialChicks', 'chickCostUsd', 'chickCostZig', 'targetWeightKg',
+              'status', 'notes', 'updatedAt'
+            ])) ||
+          (existing().status == 'closed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            incoming().status == 'active')
+        );
+      allow delete: if isVerifiedUser() && isValidId(batchId) && existing().ownerId == request.auth.uid;
+
+      // Daily Logs Subcollection
+      match /dailyLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(batchId) && isValidId(logId) &&
+          existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(batchId) &&
+          existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(batchId) && isValidId(logId) &&
+          isValidDailyLog(incoming(), batchId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentBatchMutable(batchId);
+        allow update: if isVerifiedUser() && isValidId(batchId) && isValidId(logId) &&
+          isValidDailyLog(incoming(), batchId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().batchId == existing().batchId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'dayAge', 'mortalityCount', 'cullsCount', 'feedGivenKg',
+            'feedType', 'avgWeightGrams', 'waterLiters', 'tempMinC', 'tempMaxC',
+            'notes', 'updatedAt'
+          ]) &&
+          parentBatchMutable(batchId);
+        allow delete: if isVerifiedUser() && isValidId(batchId) && isValidId(logId) &&
+          existing().ownerId == request.auth.uid && parentBatchMutable(batchId);
+      }
+
+      // Sales Subcollection (Unmerged USD & ZiG)
+      match /sales/{saleId} {
+        allow get: if isSignedIn() && isValidId(batchId) && isValidId(saleId) &&
+          existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(batchId) &&
+          existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(batchId) && isValidId(saleId) &&
+          isValidSaleRecord(incoming(), batchId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentBatchMutable(batchId);
+        allow update: if isVerifiedUser() && isValidId(batchId) && isValidId(saleId) &&
+          isValidSaleRecord(incoming(), batchId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().batchId == existing().batchId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'buyer', 'form', 'birds', 'totalWeightKg', 'currency',
+            'totalDue', 'paid', 'method', 'balance', 'dueDate', 'status',
+            'notes', 'updatedAt'
+          ]) &&
+          parentBatchMutable(batchId);
+        allow delete: if isVerifiedUser() && isValidId(batchId) && isValidId(saleId) &&
+          existing().ownerId == request.auth.uid && parentBatchMutable(batchId);
+      }
+
+      // Costs Subcollection (Unmerged USD & ZiG)
+      match /costs/{costId} {
+        allow get: if isSignedIn() && isValidId(batchId) && isValidId(costId) &&
+          existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(batchId) &&
+          existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(batchId) && isValidId(costId) &&
+          isValidCostRecord(incoming(), batchId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentBatchMutable(batchId);
+        allow update: if isVerifiedUser() && isValidId(batchId) && isValidId(costId) &&
+          isValidCostRecord(incoming(), batchId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().batchId == existing().batchId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'category', 'supplier', 'description', 'quantity',
+            'unit', 'currency', 'amount', 'method', 'status', 'updatedAt'
+          ]) &&
+          parentBatchMutable(batchId);
+        allow delete: if isVerifiedUser() && isValidId(batchId) && isValidId(costId) &&
+          existing().ownerId == request.auth.uid && parentBatchMutable(batchId);
+      }
+
+      // Advisories Subcollection
+      match /advisories/{advisoryId} {
+        allow get: if isSignedIn() && isValidId(batchId) && isValidId(advisoryId) &&
+          existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(batchId) &&
+          existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(batchId) && isValidId(advisoryId) &&
+          isValidAdvisoryReport(incoming(), batchId) &&
+          incoming().createdAt == request.time &&
+          ownsParentBatch(batchId);
+        allow delete: if isVerifiedUser() && isValidId(batchId) && isValidId(advisoryId) &&
+          existing().ownerId == request.auth.uid && ownsParentBatch(batchId);
+      }
+    }
+  }
+}

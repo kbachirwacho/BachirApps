@@ -1,0 +1,6 @@
+{
+  "name": "PoultryLedger",
+  "description": "Secure broiler farm cycle tracker with unmerged USD and ZiG ledgers, breed growth curve benchmarking, and Gemini FX and agribusiness advisory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
